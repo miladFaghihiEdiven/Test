@@ -1,0 +1,264 @@
+<!-- PDF Signing Component Template -->
+<div class="pdf-signing-container">
+  <!-- Header -->
+  <div class="header">
+    <h2>PDF Digital Signing</h2>
+    <p>Upload a PDF document and sign it with your signotec device</p>
+  </div>
+
+  <!-- Workflow Status -->
+  <div class="status-panel" [ngClass]="'status-' + getStatusColor()">
+    <div class="status-info">
+      <h4>{{ workflowStatus.message }}</h4>
+      <div class="progress-bar">
+        <div class="progress-fill" [style.width.%]="workflowStatus.progress"></div>
+      </div>
+      <span class="progress-text">{{ workflowStatus.progress }}%</span>
+    </div>
+    
+    <!-- Error details -->
+    <div *ngIf="workflowStatus.error" class="error-details">
+      <strong>Error:</strong> {{ workflowStatus.error }}
+    </div>
+  </div>
+
+  <!-- Main Content Area -->
+  <div class="main-content">
+    
+    <!-- Step 1: PDF Upload -->
+    <div class="step-panel" [ngClass]="{ 'active': workflowStatus.state === SigningState.IDLE || workflowStatus.state === SigningState.PDF_UPLOADED }">
+      <div class="step-header">
+        <span class="step-number">1</span>
+        <h3>Upload PDF Document</h3>
+      </div>
+      
+      <div class="upload-area" *ngIf="!currentPdf">
+        <input 
+          #fileInput 
+          type="file" 
+          accept=".pdf" 
+          (change)="onFileSelected($event)"
+          class="file-input"
+          id="pdfFileInput">
+        <label for="pdfFileInput" class="upload-label">
+          <div class="upload-icon">📄</div>
+          <p>Click to select a PDF file</p>
+          <small>or drag and drop here</small>
+        </label>
+      </div>
+
+      <!-- Current PDF Info -->
+      <div *ngIf="currentPdf" class="pdf-info">
+        <div class="pdf-details">
+          <h4>{{ currentPdf.name }}</h4>
+          <p>Size: {{ (currentPdf.size / 1024 / 1024).toFixed(2) }} MB</p>
+          <p>Uploaded: {{ currentPdf.uploadDate | date:'short' }}</p>
+        </div>
+        <button class="btn btn-secondary" (click)="resetWorkflow()">
+          Change PDF
+        </button>
+      </div>
+    </div>
+
+    <!-- Step 2: Device Connection -->
+    <div class="step-panel" [ngClass]="{ 
+      'active': workflowStatus.state === SigningState.DEVICE_CONNECTING || workflowStatus.state === SigningState.DEVICE_CONNECTED,
+      'disabled': !currentPdf 
+    }">
+      <div class="step-header">
+        <span class="step-number">2</span>
+        <h3>Connect Signing Device</h3>
+      </div>
+      
+      <div class="device-section">
+        <div *ngIf="!isDeviceConnected" class="device-connect">
+          <p>Connect your signotec device to continue</p>
+          <button 
+            class="btn btn-primary" 
+            (click)="connectToDevice()"
+            [disabled]="!canConnectDevice() || workflowStatus.state === SigningState.DEVICE_CONNECTING">
+            <span *ngIf="workflowStatus.state === SigningState.DEVICE_CONNECTING" class="spinner"></span>
+            {{ workflowStatus.state === SigningState.DEVICE_CONNECTING ? 'Connecting...' : 'Connect Device' }}
+          </button>
+        </div>
+
+        <div *ngIf="isDeviceConnected && deviceInfo" class="device-info">
+          <div class="device-status">
+            <span class="status-indicator connected"></span>
+            <strong>Device Connected</strong>
+          </div>
+          <div class="device-details">
+            <p><strong>Device:</strong> {{ deviceInfo.deviceType }}</p>
+            <p><strong>ID:</strong> {{ deviceInfo.deviceId }}</p>
+            <p><strong>Firmware:</strong> {{ deviceInfo.firmwareVersion }}</p>
+            <p><strong>Connection:</strong> {{ deviceInfo.connectionType }}</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Step 3: PDF Preview and Signing -->
+    <div class="step-panel" [ngClass]="{ 
+      'active': showPdfPreview && isDeviceConnected,
+      'disabled': !currentPdf || !isDeviceConnected 
+    }">
+      <div class="step-header">
+        <span class="step-number">3</span>
+        <h3>Sign Document</h3>
+      </div>
+      
+      <div *ngIf="showPdfPreview" class="pdf-preview-section">
+        <!-- PDF Navigation -->
+        <div *ngIf="totalPages > 1" class="pdf-navigation">
+          <button 
+            class="btn btn-sm btn-outline" 
+            (click)="goToPreviousPage()"
+            [disabled]="!canGoToPreviousPage()">
+            ← Previous
+          </button>
+          <span class="page-info">
+            Page {{ currentPage }} of {{ totalPages }}
+          </span>
+          <button 
+            class="btn btn-sm btn-outline" 
+            (click)="goToNextPage()"
+            [disabled]="!canGoToNextPage()">
+            Next →
+          </button>
+        </div>
+
+        <!-- PDF Canvas Container -->
+        <div class="pdf-canvas-container">
+          <canvas 
+            #pdfCanvas 
+            (click)="onCanvasClick($event)"
+            [class.signing-mode]="canSign() && !selectedSignaturePosition"
+            [class.position-selected]="selectedSignaturePosition && !isSignatureInProgress"
+            class="pdf-canvas">
+          </canvas>
+          
+          <!-- Instructions -->
+          <div *ngIf="canSign() && !selectedSignaturePosition" class="signing-instructions">
+            <div class="instruction-card">
+              <h4>📍 Select Signature Position</h4>
+              <p>Click anywhere on the document where you want to place your signature</p>
+            </div>
+          </div>
+          
+          <!-- Position Selected -->
+          <div *ngIf="selectedSignaturePosition && !isSignatureInProgress" class="position-selected-instructions">
+            <div class="instruction-card success">
+              <h4>✓ Position Selected</h4>
+              <p>Click "Start Signing" to begin the signature process</p>
+              <div class="action-buttons">
+                <button 
+                  class="btn btn-success" 
+                  (click)="startSignatureCapture()">
+                  Start Signing
+                </button>
+                <button 
+                  class="btn btn-secondary" 
+                  (click)="clearSignaturePlaceholder()">
+                  Change Position
+                </button>
+              </div>
+            </div>
+          </div>
+          
+          <!-- Signing in Progress -->
+          <div *ngIf="isSignatureInProgress" class="signing-overlay">
+            <div class="signing-message">
+              <div class="spinner-large"></div>
+              <h4>Please sign on your device</h4>
+              <p>Follow the instructions on your signotec device screen</p>
+              <div class="signing-controls">
+                <button 
+                  class="btn btn-success" 
+                  (click)="confirmSignature()"
+                  [disabled]="!isSignatureInProgress">
+                  Confirm Signature
+                </button>
+                <button 
+                  class="btn btn-secondary" 
+                  (click)="cancelSignature()"
+                  [disabled]="!isSignatureInProgress">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Signatures List -->
+        <div *ngIf="signatures.length > 0" class="signatures-list">
+          <h4>Applied Signatures ({{ signatures.length }})</h4>
+          <div class="signature-item" *ngFor="let signature of signatures; let i = index">
+            <div class="signature-info">
+              <strong>Signature {{ i + 1 }}</strong>
+              <span class="signature-time">{{ signature.timestamp | date:'short' }}</span>
+            </div>
+            <div class="signature-position">
+              Page {{ signature.pageNumber }} at ({{ signature.x | number:'1.0-0' }}, {{ signature.y | number:'1.0-0' }})
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Step 4: Save Document -->
+    <div class="step-panel" [ngClass]="{ 
+      'active': workflowStatus.state === SigningState.SIGNATURE_COMPLETED || workflowStatus.state === SigningState.COMPLETED,
+      'disabled': signatures.length === 0 
+    }">
+      <div class="step-header">
+        <span class="step-number">4</span>
+        <h3>Save Signed Document</h3>
+      </div>
+      
+      <div class="save-section">
+        <div *ngIf="signatures.length > 0" class="save-actions">
+          <p>Your document has been signed successfully!</p>
+          
+          <div class="action-buttons">
+            <button 
+              class="btn btn-success" 
+              (click)="saveSignedDocument()"
+              [disabled]="!canSave() || workflowStatus.state === SigningState.SAVING_TO_DATABASE">
+              <span *ngIf="workflowStatus.state === SigningState.SAVING_TO_DATABASE" class="spinner"></span>
+              {{ workflowStatus.state === SigningState.SAVING_TO_DATABASE ? 'Saving...' : 'Save to Database' }}
+            </button>
+            
+            <button 
+              class="btn btn-primary" 
+              (click)="downloadSignedPdf()"
+              [disabled]="!canDownload()">
+              Download PDF
+            </button>
+          </div>
+        </div>
+
+        <!-- Success Message -->
+        <div *ngIf="workflowStatus.state === SigningState.COMPLETED" class="success-message">
+          <div class="success-icon">✅</div>
+          <h4>Document Saved Successfully!</h4>
+          <p>Your signed PDF has been saved to the database and is ready for download.</p>
+          
+          <button class="btn btn-outline" (click)="resetWorkflow()">
+            Sign Another Document
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Debug Panel (for development) -->
+  <div class="debug-panel" *ngIf="false">
+    <h5>Debug Information</h5>
+    <pre>{{ workflowStatus | json }}</pre>
+    <pre>Device Connected: {{ isDeviceConnected }}</pre>
+    <pre>Current PDF: {{ currentPdf?.name || 'None' }}</pre>
+    <pre>Signatures: {{ signatures.length }}</pre>
+  </div>
+
+</div>
